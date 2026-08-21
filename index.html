@@ -167,6 +167,9 @@
         };
 
         let isInitialized = false;
+        // Variáveis para controlar o carregamento via QR Code no celular
+        window.isDataLoaded = false; 
+        window.firebaseError = false;
 
         function salvarBackupLocal() {
             try {
@@ -221,13 +224,18 @@
                     }
                     salvarBackupLocal();
                     atualizarStatusNuvem(true);
-                    router(); 
+                    window.firebaseError = false;
+                    window.isDataLoaded = true; // Avisa o sistema que o banco terminou de baixar
+                    router(); // Re-renderiza a tela automaticamente
                 }, (error) => {
                     console.warn("Aviso RTDB (Materiais):", error);
                     atualizarStatusNuvem(false);
+                    window.firebaseError = true;
+                    window.isDataLoaded = true; // Destrava a tela de loading mesmo com erro
+                    router();
                 });
 
-                // Listener de Movimentações (Realtime Database)
+                // Listener de Movimentações
                 const movRef = ref(db, `${basePath}/movimentacoes`);
                 onValue(movRef, (snapshot) => {
                     const data = snapshot.val();
@@ -240,12 +248,14 @@
                     router();
                 }, (error) => {
                     console.warn("Aviso RTDB (Movimentações):", error);
-                    atualizarStatusNuvem(false);
                 });
 
             } catch (err) {
-                console.warn("Erro ao iniciar Firebase:", err);
+                console.warn("Erro de Autenticação no Firebase:", err);
                 atualizarStatusNuvem(false);
+                window.firebaseError = true;
+                window.isDataLoaded = true;
+                router();
             }
         }
 
@@ -294,11 +304,9 @@
                 salvarBackupLocal();
 
                 try {
-                    // Atualização atômica em múltiplos caminhos (Mult-path update) no RTDB
                     const updates = {};
                     updates[`${basePath}/materiais/${mat.id}`] = mat;
                     updates[`${basePath}/movimentacoes/${movId}`] = movData;
-                    
                     await update(ref(db), updates);
                 } catch (e) {
                     console.error("Erro gravando no Realtime Database:", e);
@@ -374,28 +382,22 @@
             excluirMaterial: async (id) => {
                 const movs = DB.getMovimentacoes(id);
                 
-                // Remove localmente primeiro (Otimista)
                 window.appData.materiais = window.appData.materiais.filter(m => m.id !== id);
                 window.appData.movimentacoes = window.appData.movimentacoes.filter(m => m.material_id !== id);
                 salvarBackupLocal();
 
                 try {
                     const updates = {};
-                    // Definir o caminho como null no Realtime Database exclui o nó
                     updates[`${basePath}/materiais/${id}`] = null;
-                    
-                    // Exclui todas as movimentações ligadas à paleteira
                     movs.forEach(mov => {
                         updates[`${basePath}/movimentacoes/${mov.id}`] = null;
                     });
-
-                    // Aplica em lote
                     await update(ref(db), updates);
                     return { success: true };
                 } catch(e) {
                     console.error("Erro sincronizando exclusão em lote:", e);
                     atualizarStatusNuvem(false);
-                    return { success: true }; // Retorna sucesso para a UI pois já excluiu localmente
+                    return { success: true }; 
                 }
             },
 
@@ -449,8 +451,10 @@
             } else if (hash.startsWith('#cadastro')) {
                 renderCadastro();
             } else if (hash.startsWith('#ficha/')) {
-                const id = hash.split('/')[1];
-                renderFicha(id);
+                // Limpeza inteligente da URL pra evitar que leitores de QR adicionem lixo no ID
+                let rawId = hash.split('/')[1];
+                if (rawId.includes('?')) rawId = rawId.split('?')[0]; 
+                renderFicha(rawId);
             }
         }
 
@@ -686,7 +690,6 @@
                 e.preventDefault();
                 const btnSalvar = document.getElementById('btn-salvar-cad');
                 
-                // Evita duplo clique (Prevenção de duplicidade)
                 if (btnSalvar.disabled) return;
 
                 const mat = {
@@ -718,7 +721,6 @@
                     }
                 }
 
-                // Bloqueia o botão enquanto salva
                 btnSalvar.disabled = true;
                 btnSalvar.innerHTML = '<i class="ph ph-spinner animate-spin"></i> Salvando...';
 
@@ -730,21 +732,44 @@
 
         function renderFicha(id) {
             const mat = DB.getMaterial(id);
+            
+            // Tratamento contra "Corrida Otimista" - Aguarda o Firebase carregar pelo celular
             if(!mat) {
+                if (!window.isDataLoaded) {
+                    mainContent.innerHTML = `
+                        <div class="flex flex-col justify-center items-center h-full pt-10">
+                            <i class="ph ph-spinner animate-spin text-5xl text-blue-600 mb-4"></i>
+                            <p class="text-gray-600 font-medium text-lg">Sincronizando com a nuvem...</p>
+                            <p class="text-sm text-gray-400 mt-2">Buscando a ficha <strong>${id}</strong>.</p>
+                        </div>
+                    `;
+                    return;
+                }
+
+                if (window.firebaseError && window.appData.materiais.length === 0) {
+                     mainContent.innerHTML = `
+                        <div class="p-6 max-w-lg mx-auto text-center mt-10 bg-white rounded shadow border border-red-200">
+                            <div class="text-5xl text-red-500 mb-4 flex justify-center"><i class="ph ph-wifi-x"></i></div>
+                            <h3 class="text-xl font-bold text-gray-800 mb-2">Falha na Conexão</h3>
+                            <p class="text-sm text-gray-600 mb-4">Não foi possível conectar ao banco de dados. Verifique se sua internet está funcionando ou se o projeto Firebase permite acesso.</p>
+                            <button onclick="window.location.reload()" class="bg-blue-600 text-white px-4 py-2 rounded font-bold hover:bg-blue-700">Tentar Novamente</button>
+                        </div>
+                    `;
+                    return;
+                }
+
                 mainContent.innerHTML = `
-                    <div class="p-6 max-w-lg mx-auto text-center mt-20 bg-white rounded shadow border">
-                        <div class="text-4xl text-yellow-500 mb-2"><i class="ph ph-warning"></i></div>
-                        <h3 class="text-xl font-bold text-gray-800 mb-2">Equipamento ${id}</h3>
-                        <p class="text-sm text-gray-600 mb-4">A ficha ainda está sincronizando ou o registro foi alterado na nuvem. Aguarde alguns segundos ou clique abaixo para atualizar.</p>
-                        <button onclick="router()" class="bg-blue-600 text-white px-4 py-2 rounded font-bold hover:bg-blue-700">Atualizar Página</button>
+                    <div class="p-6 max-w-lg mx-auto text-center mt-10 bg-white rounded shadow border border-yellow-200">
+                        <div class="text-5xl text-yellow-500 mb-4 flex justify-center"><i class="ph ph-warning-circle"></i></div>
+                        <h3 class="text-xl font-bold text-gray-800 mb-2">Equipamento não encontrado</h3>
+                        <p class="text-sm text-gray-600 mb-4">A paleteira <strong>${id}</strong> não existe no banco de dados ou foi excluída.</p>
+                        <a href="#paleteiras" class="inline-block bg-gray-800 text-white px-4 py-2 rounded font-bold hover:bg-gray-900">Ir para a Lista de Paleteiras</a>
                     </div>
                 `;
                 return;
             }
 
             const hist = DB.getMovimentacoes(id);
-            
-            // Corrige o link base garantindo compatibilidade com GitHub Pages e subdiretórios
             const cleanBaseUrl = window.location.href.split('#')[0];
             const urlFicha = cleanBaseUrl + `#ficha/${id}`;
 
