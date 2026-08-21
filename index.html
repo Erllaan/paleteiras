@@ -8,6 +8,7 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/@phosphor-icons/web"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    
     <style>
         .menu-item.active {
             background-color: #1e293b;
@@ -130,15 +131,16 @@
         </div>
     </div>
 
-    <!-- Firebase & Core Database Script -->
+    <!-- Firebase & Core Database Script (REALTIME DATABASE) -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
         import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, collection, doc, setDoc, updateDoc, deleteDoc, onSnapshot, writeBatch } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getDatabase, ref, update, onValue } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-database.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyDWTeGwosxzlgMjPC15YxmujqyiLk1GZRI",
             authDomain: "rhsystem-df9b0.firebaseapp.com",
+            databaseURL: "https://rhsystem-df9b0-default-rtdb.firebaseio.com",
             projectId: "rhsystem-df9b0",
             storageBucket: "rhsystem-df9b0.firebasestorage.app",
             messagingSenderId: "115470855420",
@@ -147,10 +149,11 @@
         };
 
         const app = initializeApp(firebaseConfig);
-        const db = getFirestore(app);
+        const db = getDatabase(app);
         const auth = getAuth(app);
 
         const appId = 'sgp-cd-default';
+        const basePath = `artifacts/${appId}/public/data`;
 
         window.appData = {
             setores: [
@@ -199,7 +202,6 @@
         async function initFirebase() {
             carregarBackupLocal();
 
-            // RENDERIZAÇÃO INSTANTÂNEA: Libera a tela em 0s sem esperar a nuvem
             if (!isInitialized) {
                 isInitialized = true;
                 router();
@@ -208,36 +210,36 @@
             try {
                 await signInAnonymously(auth);
 
-                const materiaisRef = collection(db, 'artifacts', appId, 'public', 'data', 'materiais');
-                onSnapshot(materiaisRef, (snapshot) => {
-                    const cloudMateriais = [];
-                    snapshot.forEach(docSnap => {
-                        cloudMateriais.push({ id: docSnap.id, ...docSnap.data() });
-                    });
+                // Listener de Materiais (Realtime Database)
+                const materiaisRef = ref(db, `${basePath}/materiais`);
+                onValue(materiaisRef, (snapshot) => {
+                    const data = snapshot.val();
+                    const cloudMateriais = data ? Object.values(data) : [];
+                    
                     if(cloudMateriais.length > 0 || window.appData.materiais.length === 0) {
                         window.appData.materiais = cloudMateriais;
                     }
                     salvarBackupLocal();
                     atualizarStatusNuvem(true);
-                    router(); // Atualiza a tela de forma limpa caso dados externos cheguem
+                    router(); 
                 }, (error) => {
-                    console.warn("Aviso Firestore (Materiais):", error);
+                    console.warn("Aviso RTDB (Materiais):", error);
                     atualizarStatusNuvem(false);
                 });
 
-                const movRef = collection(db, 'artifacts', appId, 'public', 'data', 'movimentacoes');
-                onSnapshot(movRef, (snapshot) => {
-                    const cloudMov = [];
-                    snapshot.forEach(docSnap => {
-                        cloudMov.push({ id: docSnap.id, ...docSnap.data() });
-                    });
+                // Listener de Movimentações (Realtime Database)
+                const movRef = ref(db, `${basePath}/movimentacoes`);
+                onValue(movRef, (snapshot) => {
+                    const data = snapshot.val();
+                    const cloudMov = data ? Object.values(data) : [];
+                    
                     if(cloudMov.length > 0 || window.appData.movimentacoes.length === 0) {
                         window.appData.movimentacoes = cloudMov;
                     }
                     salvarBackupLocal();
                     router();
                 }, (error) => {
-                    console.warn("Aviso Firestore (Movimentações):", error);
+                    console.warn("Aviso RTDB (Movimentações):", error);
                     atualizarStatusNuvem(false);
                 });
 
@@ -261,9 +263,6 @@
             modal.classList.remove('flex');
         }
 
-        // ==========================================
-        // MOTOR DE DADOS OTIMISTA (INSTANTÂNEO)
-        // ==========================================
         window.DB = {
             getMateriais: () => window.appData.materiais,
             getMaterial: (id) => window.appData.materiais.find(m => m.id === id),
@@ -278,10 +277,9 @@
             getMovimentacoes: (id) => window.appData.movimentacoes.filter(m => m.material_id === id).sort((a,b) => b.id - a.id),
             
             salvarMaterial: async (mat) => {
-                // 1. ATUALIZA A TELA NA HORA
                 window.appData.materiais.push(mat);
                 const movId = String(Date.now());
-                window.appData.movimentacoes.push({
+                const movData = {
                     id: movId,
                     material_id: mat.id,
                     data: mat.entrada,
@@ -290,31 +288,22 @@
                     resp_ant: '-',
                     resp_novo: mat.responsavel || '-',
                     motivo: 'Entrada no sistema'
-                });
+                };
+                
+                window.appData.movimentacoes.push(movData);
                 salvarBackupLocal();
 
-                // 2. SINCRONIZA NO BACKGROUND (sem travar botões)
                 try {
-                    const batch = writeBatch(db);
-                    const materialRef = doc(db, 'artifacts', appId, 'public', 'data', 'materiais', mat.id);
-                    const movRef = doc(db, 'artifacts', appId, 'public', 'data', 'movimentacoes', movId);
-
-                    batch.set(materialRef, mat);
-                    batch.set(movRef, {
-                        id: movId,
-                        material_id: mat.id,
-                        data: mat.entrada,
-                        origem: 'Cadastro',
-                        destino: mat.setor || 'Sem setor',
-                        resp_ant: '-',
-                        resp_novo: mat.responsavel || '-',
-                        motivo: 'Entrada no sistema'
-                    });
-
-                    // Remove o 'await' para não travar a tela esperando o firebase responder
-                    batch.commit().catch(e => atualizarStatusNuvem(false));
+                    // Atualização atômica em múltiplos caminhos (Mult-path update) no RTDB
+                    const updates = {};
+                    updates[`${basePath}/materiais/${mat.id}`] = mat;
+                    updates[`${basePath}/movimentacoes/${movId}`] = movData;
+                    
+                    await update(ref(db), updates);
                 } catch (e) {
-                    console.error("Erro preparando sincronização:", e);
+                    console.error("Erro gravando no Realtime Database:", e);
+                    atualizarStatusNuvem(false);
+                    showAlert("Salvo localmente! Sem conexão com a nuvem no momento.", "Aviso de Nuvem");
                 }
             },
 
@@ -329,15 +318,15 @@
                 }
 
                 try {
-                    const materialRef = doc(db, 'artifacts', appId, 'public', 'data', 'materiais', id);
-                    updateDoc(materialRef, {
-                        marca: dados.marca,
-                        modelo: dados.modelo,
-                        serie: dados.serie,
-                        obs: dados.obs
-                    }).catch(e => atualizarStatusNuvem(false));
+                    const updates = {};
+                    updates[`${basePath}/materiais/${id}/marca`] = dados.marca;
+                    updates[`${basePath}/materiais/${id}/modelo`] = dados.modelo;
+                    updates[`${basePath}/materiais/${id}/serie`] = dados.serie;
+                    updates[`${basePath}/materiais/${id}/obs`] = dados.obs;
+                    await update(ref(db), updates);
                 } catch (e) {
                     console.error("Erro atualização cadastral:", e);
+                    atualizarStatusNuvem(false);
                 }
             },
 
@@ -347,79 +336,66 @@
                 const respAnt = mat ? (mat.responsavel || '-') : '-';
                 const movId = String(Date.now());
 
+                const movData = {
+                    id: movId,
+                    material_id: id,
+                    data: new Date().toISOString().split('T')[0],
+                    origem: origem,
+                    destino: novoSetor,
+                    resp_ant: respAnt,
+                    resp_novo: novoResp || '-',
+                    motivo: motivo
+                };
+
                 if(mat) {
                     mat.setor = novoSetor;
                     mat.responsavel = novoResp;
                     mat.status = novoStatus;
                     if(obs) mat.obs = obs;
-                    window.appData.movimentacoes.push({
-                        id: movId,
-                        material_id: id,
-                        data: new Date().toISOString().split('T')[0],
-                        origem: origem,
-                        destino: novoSetor,
-                        resp_ant: respAnt,
-                        resp_novo: novoResp || '-',
-                        motivo: motivo
-                    });
+                    window.appData.movimentacoes.push(movData);
                     salvarBackupLocal();
                 }
 
                 try {
-                    const batch = writeBatch(db);
-                    const materialRef = doc(db, 'artifacts', appId, 'public', 'data', 'materiais', id);
-                    const updatePayload = { setor: novoSetor, responsavel: novoResp, status: novoStatus };
-                    if(obs) updatePayload.obs = obs;
-
-                    const movRef = doc(db, 'artifacts', appId, 'public', 'data', 'movimentacoes', movId);
-
-                    batch.update(materialRef, updatePayload);
-                    batch.set(movRef, {
-                        id: movId,
-                        material_id: id,
-                        data: new Date().toISOString().split('T')[0],
-                        origem: origem,
-                        destino: novoSetor,
-                        resp_ant: respAnt,
-                        resp_novo: novoResp || '-',
-                        motivo: motivo
-                    });
-
-                    batch.commit().catch(e => atualizarStatusNuvem(false));
+                    const updates = {};
+                    updates[`${basePath}/materiais/${id}/setor`] = novoSetor;
+                    updates[`${basePath}/materiais/${id}/responsavel`] = novoResp;
+                    updates[`${basePath}/materiais/${id}/status`] = novoStatus;
+                    if(obs) updates[`${basePath}/materiais/${id}/obs`] = obs;
+                    
+                    updates[`${basePath}/movimentacoes/${movId}`] = movData;
+                    await update(ref(db), updates);
                 } catch (e) {
                     console.error("Erro movimentação remota:", e);
+                    atualizarStatusNuvem(false);
                 }
             },
 
             excluirMaterial: async (id) => {
                 const movs = DB.getMovimentacoes(id);
                 
-                // LIMPEZA INSTANTÂNEA NA TELA! (Otimismo)
+                // Remove localmente primeiro (Otimista)
                 window.appData.materiais = window.appData.materiais.filter(m => m.id !== id);
                 window.appData.movimentacoes = window.appData.movimentacoes.filter(m => m.material_id !== id);
                 salvarBackupLocal();
 
                 try {
-                    const batch = writeBatch(db);
+                    const updates = {};
+                    // Definir o caminho como null no Realtime Database exclui o nó
+                    updates[`${basePath}/materiais/${id}`] = null;
                     
-                    // Apaga o material da nuvem
-                    batch.delete(doc(db, 'artifacts', appId, 'public', 'data', 'materiais', id));
-                    
-                    // Apaga TODAS as movimentações associadas (Varre e limpa rastros duplicados na nuvem)
+                    // Exclui todas as movimentações ligadas à paleteira
                     movs.forEach(mov => {
-                        batch.delete(doc(db, 'artifacts', appId, 'public', 'data', 'movimentacoes', String(mov.id)));
+                        updates[`${basePath}/movimentacoes/${mov.id}`] = null;
                     });
 
-                    // Deixa a nuvem se virar com a exclusão sem travar sua interface
-                    batch.commit().catch(e => {
-                        console.error("Erro sincronizando exclusão em lote:", e);
-                        atualizarStatusNuvem(false);
-                    });
-
+                    // Aplica em lote
+                    await update(ref(db), updates);
                     return { success: true };
                 } catch(e) {
-                    console.error("Erro ao preparar exclusão:", e);
-                    return { success: true };
+                    console.error("Erro sincronizando exclusão em lote:", e);
+                    atualizarStatusNuvem(false);
+                    return { success: true }; // Retorna sucesso para a UI pois já excluiu localmente
                 }
             },
 
@@ -708,9 +684,10 @@
 
             document.getElementById('form-cadastro').addEventListener('submit', async (e) => {
                 e.preventDefault();
-                
                 const btnSalvar = document.getElementById('btn-salvar-cad');
-                if (btnSalvar.disabled) return; // Impede duplo clique/submissões múltiplas
+                
+                // Evita duplo clique (Prevenção de duplicidade)
+                if (btnSalvar.disabled) return;
 
                 const mat = {
                     id: document.getElementById('cad-id').value,
@@ -741,13 +718,11 @@
                     }
                 }
 
-                // Desabilita o botão enquanto salva
+                // Bloqueia o botão enquanto salva
                 btnSalvar.disabled = true;
                 btnSalvar.innerHTML = '<i class="ph ph-spinner animate-spin"></i> Salvando...';
 
                 await DB.salvarMaterial(mat);
-                
-                // Exibe mensagem de sucesso e redireciona
                 showAlert('Paleteira cadastrada com sucesso!', 'Sucesso');
                 window.location.hash = `#ficha/${mat.id}`;
             });
@@ -756,12 +731,22 @@
         function renderFicha(id) {
             const mat = DB.getMaterial(id);
             if(!mat) {
-                mainContent.innerHTML = `<div class="p-6 text-center text-red-600 mt-10">Paleteira não encontrada.</div>`;
+                mainContent.innerHTML = `
+                    <div class="p-6 max-w-lg mx-auto text-center mt-20 bg-white rounded shadow border">
+                        <div class="text-4xl text-yellow-500 mb-2"><i class="ph ph-warning"></i></div>
+                        <h3 class="text-xl font-bold text-gray-800 mb-2">Equipamento ${id}</h3>
+                        <p class="text-sm text-gray-600 mb-4">A ficha ainda está sincronizando ou o registro foi alterado na nuvem. Aguarde alguns segundos ou clique abaixo para atualizar.</p>
+                        <button onclick="router()" class="bg-blue-600 text-white px-4 py-2 rounded font-bold hover:bg-blue-700">Atualizar Página</button>
+                    </div>
+                `;
                 return;
             }
 
             const hist = DB.getMovimentacoes(id);
-            const urlFicha = window.location.origin + window.location.pathname + `#ficha/${id}`;
+            
+            // Corrige o link base garantindo compatibilidade com GitHub Pages e subdiretórios
+            const cleanBaseUrl = window.location.href.split('#')[0];
+            const urlFicha = cleanBaseUrl + `#ficha/${id}`;
 
             mainContent.innerHTML = `
                 <div class="p-4 md:p-6 max-w-4xl mx-auto pb-20 w-full">
@@ -1042,12 +1027,8 @@
                 showAlert("Equipamento e histórico apagados permanentemente.", "Limpeza Concluída");
                 window.location.hash = '#paleteiras';
             } else {
-                showAlert(res.msg, "Erro");
+                showAlert("Houve um problema. Verifique sua conexão.", "Erro");
             }
-        }
-
-        window.deletarMaterial = async function(id) {
-            abrirModalExclusao(id);
         }
 
         window.imprimirEtiqueta = function(id, setor, url) {
