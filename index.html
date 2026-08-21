@@ -1,0 +1,1075 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SGP - Gestão de Paleteiras e Materiais do CD</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <style>
+        .menu-item.active {
+            background-color: #1e293b;
+            color: #60a5fa;
+            font-weight: bold;
+        }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        
+        #print-area { display: none; }
+
+        @media print {
+            @page { margin: 0; size: auto; }
+            body * { visibility: hidden; }
+            .no-print { display: none !important; }
+            #print-area, #print-area * { visibility: visible; }
+            #print-area {
+                display: flex;
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 100%;
+                height: 100%;
+                justify-content: center;
+                align-items: center;
+            }
+            .label-box {
+                width: 10cm;
+                height: 10cm;
+                border: 2px solid #000;
+                padding: 20px;
+                text-align: center;
+                font-family: Arial, sans-serif;
+            }
+            .label-title { font-size: 24px; font-weight: bold; margin-bottom: 5px; }
+            .label-code { font-size: 48px; font-weight: 900; margin: 10px 0; letter-spacing: 2px; }
+            .label-sector { font-size: 20px; margin-bottom: 20px; text-transform: uppercase; }
+            .qr-container { display: flex; justify-content: center; margin-bottom: 10px; }
+            .label-footer { font-size: 12px; color: #555; }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-800 font-sans h-screen flex overflow-hidden">
+
+    <!-- Sidebar (Desktop) -->
+    <aside class="w-64 bg-slate-900 text-white flex flex-col no-print hidden md:flex">
+        <div class="p-6">
+            <h1 class="text-2xl font-bold text-blue-400 flex items-center gap-2">
+                <i class="ph ph-forklift text-3xl"></i> SGP
+            </h1>
+            <p class="text-xs text-gray-400 mt-1">Gestão de Materiais CD</p>
+            <div id="desktop-firebase-status" class="mt-4 text-xs font-bold bg-slate-800 p-2 rounded flex items-center gap-2">
+                <i class="ph ph-spinner animate-spin"></i> Conectando...
+            </div>
+        </div>
+        <nav class="flex-1 px-4 space-y-2">
+            <a href="#dashboard" class="menu-item flex items-center gap-3 p-3 rounded hover:bg-slate-800 transition text-gray-300">
+                <i class="ph ph-squares-four text-xl"></i> Visão Geral
+            </a>
+            <a href="#paleteiras" class="menu-item flex items-center gap-3 p-3 rounded hover:bg-slate-800 transition text-gray-300">
+                <i class="ph ph-list-dashes text-xl"></i> Paleteiras
+            </a>
+        </nav>
+    </aside>
+
+    <!-- Header (Mobile) -->
+    <header class="md:hidden bg-slate-900 text-white p-4 flex justify-between items-center no-print fixed w-full z-10">
+        <h1 class="text-xl font-bold flex items-center gap-2"><i class="ph ph-forklift"></i> SGP</h1>
+        <div class="flex gap-4 items-center">
+            <span id="mobile-firebase-status" class="text-sm"></span>
+            <a href="#dashboard"><i class="ph ph-squares-four text-2xl"></i></a>
+            <a href="#paleteiras"><i class="ph ph-list-dashes text-2xl"></i></a>
+        </div>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="flex-1 flex flex-col h-full relative overflow-y-auto w-full pt-16 md:pt-0 pb-10" id="main-content">
+        <div class="flex justify-center items-center h-full">
+            <div class="text-center">
+                <i class="ph ph-spinner animate-spin text-4xl text-blue-600 mb-2"></i>
+                <p class="text-gray-500">Iniciando sistema...</p>
+            </div>
+        </div>
+    </main>
+
+    <!-- Print Area -->
+    <div id="print-area">
+        <div class="label-box">
+            <h2 class="label-title">PALETEIRA</h2>
+            <h1 class="label-code" id="print-code">PLT-000</h1>
+            <h3 class="label-sector" id="print-sector">SETOR</h3>
+            <div id="print-qrcode" class="qr-container"></div>
+            <p class="label-footer">SGP - Controle Interno do CD</p>
+        </div>
+    </div>
+
+    <!-- Alert Modal -->
+    <div id="custom-alert" class="fixed inset-0 bg-black bg-opacity-50 hidden justify-center items-center z-50">
+        <div class="bg-white w-80 rounded-xl p-6 shadow-xl text-center">
+            <div id="alert-icon" class="text-3xl mb-2 text-blue-600"><i class="ph ph-info"></i></div>
+            <h3 id="alert-title" class="font-bold text-lg text-gray-800 mb-2">Aviso</h3>
+            <p id="alert-message" class="text-sm text-gray-600 mb-4">Mensagem aqui</p>
+            <button onclick="fecharAlerta()" class="w-full bg-blue-600 text-white font-bold py-2 rounded hover:bg-blue-700">OK</button>
+        </div>
+    </div>
+
+    <!-- Modal de Confirmação de Exclusão Definitiva -->
+    <div id="modal-delete" class="fixed inset-0 bg-black bg-opacity-50 hidden justify-center items-center z-50">
+        <div class="bg-white w-full max-w-md rounded-xl p-6 shadow-xl text-center transform transition-transform scale-95" id="modal-delete-content">
+            <div class="text-5xl mb-4 text-red-500 flex justify-center"><i class="ph ph-warning-circle"></i></div>
+            <h3 class="font-bold text-xl text-gray-800 mb-2">Atenção!</h3>
+            <p class="text-sm text-gray-600 mb-6">Você está prestes a excluir a paleteira <strong id="del-id-text"></strong>. Isso apagará <strong>todo o histórico</strong> permanentemente.</p>
+            <div class="flex flex-col gap-3">
+                <button onclick="inativarPeloModal(event)" class="w-full bg-gray-800 text-white font-bold py-2.5 rounded hover:bg-gray-900 transition">Recomendado: Apenas Inativar</button>
+                <button onclick="confirmarExclusaoDefinitiva(event)" class="w-full bg-red-50 text-red-600 font-bold py-2.5 rounded border border-red-200 hover:bg-red-100 transition">Forçar Exclusão Definitiva</button>
+                <button onclick="fecharModalExclusao()" class="w-full bg-gray-100 text-gray-700 font-bold py-2.5 rounded hover:bg-gray-200 transition">Cancelar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase & Core Database Script -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, doc, setDoc, updateDoc, deleteDoc, onSnapshot, writeBatch } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyDWTeGwosxzlgMjPC15YxmujqyiLk1GZRI",
+            authDomain: "rhsystem-df9b0.firebaseapp.com",
+            projectId: "rhsystem-df9b0",
+            storageBucket: "rhsystem-df9b0.firebasestorage.app",
+            messagingSenderId: "115470855420",
+            appId: "1:115470855420:web:61e9b955a5aa9810fa3b79",
+            measurementId: "G-Z36GJ6SVX0"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+
+        const appId = 'sgp-cd-default';
+
+        window.appData = {
+            setores: [
+                'Expedição', 'Recebimento', 'Estoque', 'Logística Reversa', 
+                'Qualidade', 'Transportes', 'Alimentos', 'Termolabéis', 
+                'Visados 2', 'Medicamentos', 'Perfumaria', 'Antibióticos', 'Visados',
+                'FRALDAS', 'P1 BIG', 'MED BIG'
+            ],
+            materiais: [],
+            movimentacoes: []
+        };
+
+        let isInitialized = false;
+
+        function salvarBackupLocal() {
+            try {
+                localStorage.setItem('sgp_backup_materiais', JSON.stringify(window.appData.materiais));
+                localStorage.setItem('sgp_backup_mov', JSON.stringify(window.appData.movimentacoes));
+            } catch(e) {
+                console.warn("Erro ao salvar localStorage:", e);
+            }
+        }
+
+        function carregarBackupLocal() {
+            try {
+                const mat = localStorage.getItem('sgp_backup_materiais');
+                const mov = localStorage.getItem('sgp_backup_mov');
+                if(mat) window.appData.materiais = JSON.parse(mat);
+                if(mov) window.appData.movimentacoes = JSON.parse(mov);
+            } catch(e) {
+                console.warn("Erro ao carregar localStorage:", e);
+            }
+        }
+
+        function atualizarStatusNuvem(ok) {
+            const desktop = document.getElementById('desktop-firebase-status');
+            const mobile = document.getElementById('mobile-firebase-status');
+            const html = ok 
+                ? `<i class="ph ph-cloud-check text-green-400 text-lg"></i> <span class="text-green-400">Nuvem OK</span>`
+                : `<i class="ph ph-cloud-warning text-yellow-400 text-lg"></i> <span class="text-yellow-400">Modo Híbrido</span>`;
+            
+            if(desktop) desktop.innerHTML = html;
+            if(mobile) mobile.innerHTML = ok ? `<i class="ph ph-cloud-check text-green-400 text-xl"></i>` : `<i class="ph ph-cloud-warning text-yellow-400 text-xl"></i>`;
+        }
+
+        async function initFirebase() {
+            carregarBackupLocal();
+
+            // RENDERIZAÇÃO INSTANTÂNEA: Libera a tela em 0s sem esperar a nuvem
+            if (!isInitialized) {
+                isInitialized = true;
+                router();
+            }
+
+            try {
+                await signInAnonymously(auth);
+
+                const materiaisRef = collection(db, 'artifacts', appId, 'public', 'data', 'materiais');
+                onSnapshot(materiaisRef, (snapshot) => {
+                    const cloudMateriais = [];
+                    snapshot.forEach(docSnap => {
+                        cloudMateriais.push({ id: docSnap.id, ...docSnap.data() });
+                    });
+                    if(cloudMateriais.length > 0 || window.appData.materiais.length === 0) {
+                        window.appData.materiais = cloudMateriais;
+                    }
+                    salvarBackupLocal();
+                    atualizarStatusNuvem(true);
+                    router(); // Atualiza a tela de forma limpa caso dados externos cheguem
+                }, (error) => {
+                    console.warn("Aviso Firestore (Materiais):", error);
+                    atualizarStatusNuvem(false);
+                });
+
+                const movRef = collection(db, 'artifacts', appId, 'public', 'data', 'movimentacoes');
+                onSnapshot(movRef, (snapshot) => {
+                    const cloudMov = [];
+                    snapshot.forEach(docSnap => {
+                        cloudMov.push({ id: docSnap.id, ...docSnap.data() });
+                    });
+                    if(cloudMov.length > 0 || window.appData.movimentacoes.length === 0) {
+                        window.appData.movimentacoes = cloudMov;
+                    }
+                    salvarBackupLocal();
+                    router();
+                }, (error) => {
+                    console.warn("Aviso Firestore (Movimentações):", error);
+                    atualizarStatusNuvem(false);
+                });
+
+            } catch (err) {
+                console.warn("Erro ao iniciar Firebase:", err);
+                atualizarStatusNuvem(false);
+            }
+        }
+
+        window.showAlert = function(msg, title = "Aviso") {
+            document.getElementById('alert-message').innerText = msg;
+            document.getElementById('alert-title').innerText = title;
+            const modal = document.getElementById('custom-alert');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        window.fecharAlerta = function() {
+            const modal = document.getElementById('custom-alert');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        // ==========================================
+        // MOTOR DE DADOS OTIMISTA (INSTANTÂNEO)
+        // ==========================================
+        window.DB = {
+            getMateriais: () => window.appData.materiais,
+            getMaterial: (id) => window.appData.materiais.find(m => m.id === id),
+            getSetores: () => window.appData.setores,
+            getResponsaveis: () => {
+                const resps = new Set();
+                window.appData.materiais.forEach(m => {
+                    if (m.responsavel && m.responsavel.trim() !== '') resps.add(m.responsavel.trim());
+                });
+                return Array.from(resps);
+            },
+            getMovimentacoes: (id) => window.appData.movimentacoes.filter(m => m.material_id === id).sort((a,b) => b.id - a.id),
+            
+            salvarMaterial: async (mat) => {
+                // 1. ATUALIZA A TELA NA HORA
+                window.appData.materiais.push(mat);
+                const movId = String(Date.now());
+                window.appData.movimentacoes.push({
+                    id: movId,
+                    material_id: mat.id,
+                    data: mat.entrada,
+                    origem: 'Cadastro',
+                    destino: mat.setor || 'Sem setor',
+                    resp_ant: '-',
+                    resp_novo: mat.responsavel || '-',
+                    motivo: 'Entrada no sistema'
+                });
+                salvarBackupLocal();
+
+                // 2. SINCRONIZA NO BACKGROUND (sem travar botões)
+                try {
+                    const batch = writeBatch(db);
+                    const materialRef = doc(db, 'artifacts', appId, 'public', 'data', 'materiais', mat.id);
+                    const movRef = doc(db, 'artifacts', appId, 'public', 'data', 'movimentacoes', movId);
+
+                    batch.set(materialRef, mat);
+                    batch.set(movRef, {
+                        id: movId,
+                        material_id: mat.id,
+                        data: mat.entrada,
+                        origem: 'Cadastro',
+                        destino: mat.setor || 'Sem setor',
+                        resp_ant: '-',
+                        resp_novo: mat.responsavel || '-',
+                        motivo: 'Entrada no sistema'
+                    });
+
+                    // Remove o 'await' para não travar a tela esperando o firebase responder
+                    batch.commit().catch(e => atualizarStatusNuvem(false));
+                } catch (e) {
+                    console.error("Erro preparando sincronização:", e);
+                }
+            },
+
+            atualizarDadosCadastrais: async (id, dados) => {
+                const mat = DB.getMaterial(id);
+                if(mat) {
+                    mat.marca = dados.marca;
+                    mat.modelo = dados.modelo;
+                    mat.serie = dados.serie;
+                    mat.obs = dados.obs;
+                    salvarBackupLocal();
+                }
+
+                try {
+                    const materialRef = doc(db, 'artifacts', appId, 'public', 'data', 'materiais', id);
+                    updateDoc(materialRef, {
+                        marca: dados.marca,
+                        modelo: dados.modelo,
+                        serie: dados.serie,
+                        obs: dados.obs
+                    }).catch(e => atualizarStatusNuvem(false));
+                } catch (e) {
+                    console.error("Erro atualização cadastral:", e);
+                }
+            },
+
+            atualizarMaterial: async (id, novoSetor, novoResp, novoStatus, motivo, obs = '') => {
+                const mat = DB.getMaterial(id);
+                const origem = mat ? (mat.setor || 'Sem setor') : 'Sem setor';
+                const respAnt = mat ? (mat.responsavel || '-') : '-';
+                const movId = String(Date.now());
+
+                if(mat) {
+                    mat.setor = novoSetor;
+                    mat.responsavel = novoResp;
+                    mat.status = novoStatus;
+                    if(obs) mat.obs = obs;
+                    window.appData.movimentacoes.push({
+                        id: movId,
+                        material_id: id,
+                        data: new Date().toISOString().split('T')[0],
+                        origem: origem,
+                        destino: novoSetor,
+                        resp_ant: respAnt,
+                        resp_novo: novoResp || '-',
+                        motivo: motivo
+                    });
+                    salvarBackupLocal();
+                }
+
+                try {
+                    const batch = writeBatch(db);
+                    const materialRef = doc(db, 'artifacts', appId, 'public', 'data', 'materiais', id);
+                    const updatePayload = { setor: novoSetor, responsavel: novoResp, status: novoStatus };
+                    if(obs) updatePayload.obs = obs;
+
+                    const movRef = doc(db, 'artifacts', appId, 'public', 'data', 'movimentacoes', movId);
+
+                    batch.update(materialRef, updatePayload);
+                    batch.set(movRef, {
+                        id: movId,
+                        material_id: id,
+                        data: new Date().toISOString().split('T')[0],
+                        origem: origem,
+                        destino: novoSetor,
+                        resp_ant: respAnt,
+                        resp_novo: novoResp || '-',
+                        motivo: motivo
+                    });
+
+                    batch.commit().catch(e => atualizarStatusNuvem(false));
+                } catch (e) {
+                    console.error("Erro movimentação remota:", e);
+                }
+            },
+
+            excluirMaterial: async (id) => {
+                const movs = DB.getMovimentacoes(id);
+                
+                // LIMPEZA INSTANTÂNEA NA TELA! (Otimismo)
+                window.appData.materiais = window.appData.materiais.filter(m => m.id !== id);
+                window.appData.movimentacoes = window.appData.movimentacoes.filter(m => m.material_id !== id);
+                salvarBackupLocal();
+
+                try {
+                    const batch = writeBatch(db);
+                    
+                    // Apaga o material da nuvem
+                    batch.delete(doc(db, 'artifacts', appId, 'public', 'data', 'materiais', id));
+                    
+                    // Apaga TODAS as movimentações associadas (Varre e limpa rastros duplicados na nuvem)
+                    movs.forEach(mov => {
+                        batch.delete(doc(db, 'artifacts', appId, 'public', 'data', 'movimentacoes', String(mov.id)));
+                    });
+
+                    // Deixa a nuvem se virar com a exclusão sem travar sua interface
+                    batch.commit().catch(e => {
+                        console.error("Erro sincronizando exclusão em lote:", e);
+                        atualizarStatusNuvem(false);
+                    });
+
+                    return { success: true };
+                } catch(e) {
+                    console.error("Erro ao preparar exclusão:", e);
+                    return { success: true };
+                }
+            },
+
+            gerarProximoId: (tipo = 'PLT') => {
+                const itens = window.appData.materiais.filter(m => m.id.startsWith(tipo));
+                const max = itens.reduce((acc, item) => {
+                    const parts = item.id.split('-');
+                    const num = parts.length > 1 ? parseInt(parts[1]) : 0;
+                    return num > acc ? num : acc;
+                }, 0);
+                return `${tipo}-${String(max + 1).padStart(3, '0')}`;
+            }
+        };
+
+        initFirebase();
+    </script>
+
+    <!-- Router & Application Logic Script -->
+    <script>
+        const mainContent = document.getElementById('main-content');
+        
+        const statusColors = {
+            'Em uso': 'bg-green-100 text-green-800 border-green-200',
+            'Disponível': 'bg-yellow-100 text-yellow-800 border-yellow-200',
+            'Manutenção': 'bg-red-100 text-red-800 border-red-200',
+            'Inativa': 'bg-gray-200 text-gray-800 border-gray-300'
+        };
+
+        const statusIcon = {
+            'Em uso': '🟢', 'Disponível': '🟡', 'Manutenção': '🔴', 'Inativa': '⚫'
+        };
+
+        window.addEventListener('hashchange', router);
+
+        function router() {
+            const hash = window.location.hash || '#dashboard';
+            document.querySelectorAll('.menu-item').forEach(el => el.classList.remove('active'));
+            
+            if (hash.startsWith('#dashboard')) {
+                const menuEl = document.querySelector('[href="#dashboard"]');
+                if(menuEl) menuEl.classList.add('active');
+                renderDashboard();
+            } else if (hash.startsWith('#paleteiras')) {
+                const menuEl = document.querySelector('[href="#paleteiras"]');
+                if(menuEl) menuEl.classList.add('active');
+                
+                const queryParams = new URLSearchParams(hash.split('?')[1]);
+                const statusFiltro = queryParams.get('status') || '';
+                const setorFiltro = queryParams.get('setor') || '';
+                renderPaleteiras(statusFiltro, setorFiltro);
+            } else if (hash.startsWith('#cadastro')) {
+                renderCadastro();
+            } else if (hash.startsWith('#ficha/')) {
+                const id = hash.split('/')[1];
+                renderFicha(id);
+            }
+        }
+
+        function renderDashboard() {
+            const materiais = DB.getMateriais();
+            const plt = materiais.filter(m => m.id.startsWith('PLT'));
+            
+            const total = plt.length;
+            const emUso = plt.filter(m => m.status === 'Em uso').length;
+            const disp = plt.filter(m => m.status === 'Disponível').length;
+            const manu = plt.filter(m => m.status === 'Manutenção').length;
+            const inat = plt.filter(m => m.status === 'Inativa').length;
+
+            const setoresCount = {};
+            plt.forEach(m => {
+                if(m.status !== 'Inativa') {
+                    setoresCount[m.setor] = (setoresCount[m.setor] || 0) + 1;
+                }
+            });
+
+            let alertasHTML = '';
+            if (manu > 0) alertasHTML += `<div class="bg-red-50 text-red-700 p-3 rounded border border-red-200 mb-2 flex items-center gap-2"><i class="ph ph-warning-circle"></i> ${manu} paleteira(s) em manutenção.</div>`;
+            const semSetor = plt.filter(m => (!m.setor || m.setor === 'Sem setor') && m.status !== 'Inativa').length;
+            if (semSetor > 0) alertasHTML += `<div class="bg-yellow-50 text-yellow-700 p-3 rounded border border-yellow-200 mb-2 flex items-center gap-2"><i class="ph ph-warning"></i> ${semSetor} paleteira(s) sem setor definido.</div>`;
+
+            mainContent.innerHTML = `
+                <div class="p-6 max-w-6xl mx-auto w-full">
+                    <h2 class="text-2xl font-bold mb-6 text-gray-800">Visão Geral</h2>
+                    ${alertasHTML ? `<div class="mb-6">${alertasHTML}</div>` : ''}
+                    
+                    <p class="text-sm text-gray-500 mb-3"><i class="ph ph-info"></i> Clique em qualquer card abaixo para filtrar os equipamentos instantaneamente.</p>
+                    
+                    <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-8">
+                        <a href="#paleteiras" class="bg-white p-4 rounded shadow-sm border border-gray-100 text-center hover:shadow-md hover:border-blue-300 transition block">
+                            <h3 class="text-gray-500 text-sm">Total Cadastradas</h3>
+                            <p class="text-3xl font-bold text-gray-800 mt-1">${total}</p>
+                        </a>
+                        <a href="#paleteiras?status=Em+uso" class="bg-white p-4 rounded shadow-sm border border-gray-100 text-center border-b-4 border-b-green-500 hover:shadow-md transition block">
+                            <h3 class="text-gray-500 text-sm">Em Uso</h3>
+                            <p class="text-3xl font-bold text-gray-800 mt-1">${emUso}</p>
+                        </a>
+                        <a href="#paleteiras?status=Disponível" class="bg-white p-4 rounded shadow-sm border border-gray-100 text-center border-b-4 border-b-yellow-400 hover:shadow-md transition block">
+                            <h3 class="text-gray-500 text-sm">Disponíveis</h3>
+                            <p class="text-3xl font-bold text-gray-800 mt-1">${disp}</p>
+                        </a>
+                        <a href="#paleteiras?status=Manutenção" class="bg-white p-4 rounded shadow-sm border border-gray-100 text-center border-b-4 border-b-red-500 hover:shadow-md transition block">
+                            <h3 class="text-gray-500 text-sm">Em Manutenção</h3>
+                            <p class="text-3xl font-bold text-gray-800 mt-1">${manu}</p>
+                        </a>
+                        <a href="#paleteiras?status=Inativa" class="bg-white p-4 rounded shadow-sm border border-gray-100 text-center border-b-4 border-b-gray-400 hover:shadow-md transition block col-span-2 md:col-span-1">
+                            <h3 class="text-gray-500 text-sm">Inativas</h3>
+                            <p class="text-3xl font-bold text-gray-800 mt-1">${inat}</p>
+                        </a>
+                    </div>
+                    
+                    <div class="bg-white p-6 rounded shadow-sm border border-gray-100">
+                        <h3 class="text-lg font-bold mb-4 text-gray-800 border-b pb-2">Distribuição por Setor (Ativas)</h3>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            ${Object.entries(setoresCount).sort((a,b)=>b[1]-a[1]).map(([setor, qtd]) => `
+                                <a href="#paleteiras?setor=${encodeURIComponent(setor)}" class="flex justify-between items-center p-3 bg-gray-50 hover:bg-blue-50 rounded border border-gray-100 transition">
+                                    <span class="font-medium text-gray-700">${setor}</span>
+                                    <span class="bg-blue-100 text-blue-800 px-3 py-1 rounded-full text-sm font-bold">${qtd}</span>
+                                </a>
+                            `).join('')}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderPaleteiras(statusFiltro = '', setorFiltro = '') {
+            const plt = DB.getMateriais().filter(m => m.id.startsWith('PLT'));
+            
+            mainContent.innerHTML = `
+                <div class="p-6 max-w-6xl mx-auto h-full flex flex-col w-full">
+                    <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
+                        <div class="flex items-center gap-3">
+                            <h2 class="text-2xl font-bold text-gray-800">Gestão de Paleteiras</h2>
+                            ${statusFiltro || setorFiltro ? `
+                                <a href="#paleteiras" class="text-xs bg-blue-100 text-blue-800 px-2.5 py-1 rounded-full font-medium hover:bg-blue-200 flex items-center gap-1">
+                                    Filtro: ${statusFiltro || setorFiltro} <i class="ph ph-x"></i>
+                                </a>
+                            ` : ''}
+                        </div>
+                        <a href="#cadastro" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded shadow flex items-center gap-2 font-medium transition">
+                            <i class="ph ph-plus-circle text-lg"></i> Nova Paleteira
+                        </a>
+                    </div>
+                    <div class="bg-white rounded shadow-sm border border-gray-100 flex-1 flex flex-col overflow-hidden">
+                        <div class="p-4 border-b border-gray-100 flex flex-col md:flex-row gap-4">
+                            <input type="text" id="busca" placeholder="Buscar código, marca, setor..." class="flex-1 border p-2 rounded focus:outline-blue-500" onkeyup="filtrarTabela()">
+                            <select id="filtro-status" class="border p-2 rounded focus:outline-blue-500" onchange="filtrarTabela()">
+                                <option value="">Todos os Status</option>
+                                <option value="Em uso" ${statusFiltro==='Em uso'?'selected':''}>Em uso</option>
+                                <option value="Disponível" ${statusFiltro==='Disponível'?'selected':''}>Disponível</option>
+                                <option value="Manutenção" ${statusFiltro==='Manutenção'?'selected':''}>Manutenção</option>
+                                <option value="Inativa" ${statusFiltro==='Inativa'?'selected':''}>Inativa</option>
+                            </select>
+                        </div>
+                        <div class="overflow-x-auto flex-1">
+                            <table class="w-full text-left border-collapse" id="tabela-paleteiras">
+                                <thead>
+                                    <tr class="bg-gray-50 text-gray-600 text-sm border-b">
+                                        <th class="p-4">Código</th>
+                                        <th class="p-4">Marca</th>
+                                        <th class="p-4">Setor</th>
+                                        <th class="p-4">Responsável</th>
+                                        <th class="p-4">Status</th>
+                                        <th class="p-4 text-center">Ações</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${plt.length === 0 ? `
+                                        <tr><td colspan="6" class="p-6 text-center text-gray-500">Nenhuma paleteira cadastrada. Clique em "+ Nova Paleteira".</td></tr>
+                                    ` : plt.map(m => `
+                                        <tr class="border-b hover:bg-gray-50 transition material-row" data-setor="${m.setor || ''}">
+                                            <td class="p-4 font-bold text-gray-800">${m.id}</td>
+                                            <td class="p-4 text-gray-600 searchable">${m.marca || '-'}</td>
+                                            <td class="p-4 text-gray-600 searchable setor-cell">${m.setor || '-'}</td>
+                                            <td class="p-4 text-gray-600 searchable">${m.responsavel || '-'}</td>
+                                            <td class="p-4 filter-status">
+                                                <span class="px-2 py-1 rounded-full text-xs font-semibold border ${statusColors[m.status] || 'bg-gray-100 text-gray-800'}">
+                                                    ${statusIcon[m.status] || ''} ${m.status}
+                                                </span>
+                                            </td>
+                                            <td class="p-4 text-center">
+                                                <a href="#ficha/${m.id}" class="text-blue-600 hover:bg-blue-50 p-2 rounded inline-block" title="Visualizar Ficha">
+                                                    <i class="ph ph-eye text-xl"></i>
+                                                </a>
+                                            </td>
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            if(statusFiltro || setorFiltro) {
+                if(setorFiltro) {
+                    document.getElementById('busca').value = setorFiltro;
+                }
+                filtrarTabela();
+            }
+        }
+
+        window.filtrarTabela = function() {
+            const busca = document.getElementById('busca').value.toLowerCase();
+            const status = document.getElementById('filtro-status').value;
+            const rows = document.querySelectorAll('.material-row');
+
+            rows.forEach(row => {
+                const text = row.innerText.toLowerCase();
+                const rowStatus = row.querySelector('.filter-status').innerText.trim();
+                const matchBusca = text.includes(busca);
+                const matchStatus = status === "" || rowStatus.includes(status);
+                row.style.display = (matchBusca && matchStatus) ? '' : 'none';
+            });
+        }
+
+        function renderCadastro() {
+            const novoId = DB.gerarProximoId('PLT');
+            const setores = DB.getSetores();
+            const resps = DB.getResponsaveis();
+
+            mainContent.innerHTML = `
+                <div class="p-6 max-w-2xl mx-auto w-full">
+                    <div class="flex items-center gap-4 mb-6">
+                        <a href="#paleteiras" class="text-gray-500 hover:text-gray-800"><i class="ph ph-arrow-left text-2xl"></i></a>
+                        <h2 class="text-2xl font-bold text-gray-800">Nova Paleteira</h2>
+                    </div>
+                    <div class="bg-white p-6 rounded shadow-sm border border-gray-100">
+                        <form id="form-cadastro" class="space-y-4">
+                            <div class="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label class="block text-sm text-gray-600 mb-1">Código (Gerado)</label>
+                                    <input type="text" id="cad-id" value="${novoId}" readonly class="w-full border p-2 rounded bg-gray-100 font-bold text-gray-700">
+                                </div>
+                                <div>
+                                    <label class="block text-sm text-gray-600 mb-1">Data de Entrada</label>
+                                    <input type="date" id="cad-data" value="${new Date().toISOString().split('T')[0]}" required class="w-full border p-2 rounded focus:outline-blue-500">
+                                </div>
+                            </div>
+                            <div class="grid grid-cols-3 gap-4">
+                                <div>
+                                    <label class="block text-sm text-gray-600 mb-1">Marca</label>
+                                    <input type="text" id="cad-marca" class="w-full border p-2 rounded focus:outline-blue-500" placeholder="Ex: Still">
+                                </div>
+                                <div>
+                                    <label class="block text-sm text-gray-600 mb-1">Modelo</label>
+                                    <input type="text" id="cad-modelo" class="w-full border p-2 rounded focus:outline-blue-500">
+                                </div>
+                                <div>
+                                    <label class="block text-sm text-gray-600 mb-1">Nº Série</label>
+                                    <input type="text" id="cad-serie" class="w-full border p-2 rounded focus:outline-blue-500">
+                                </div>
+                            </div>
+                            <hr class="my-4 border-gray-100">
+                            <div class="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label class="block text-sm text-gray-600 mb-1">Status Inicial</label>
+                                    <select id="cad-status" required class="w-full border p-2 rounded focus:outline-blue-500">
+                                        <option value="Disponível">🟡 Disponível</option>
+                                        <option value="Em uso">🟢 Em uso</option>
+                                        <option value="Manutenção">🔴 Manutenção</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="block text-sm text-gray-600 mb-1">Setor Atual</label>
+                                    <select id="cad-setor" class="w-full border p-2 rounded focus:outline-blue-500">
+                                        <option value="">Sem setor</option>
+                                        ${setores.map(s => `<option value="${s}">${s}</option>`).join('')}
+                                    </select>
+                                </div>
+                            </div>
+                            <div>
+                                <label class="block text-sm text-gray-600 mb-1">Responsável (Digite ou selecione)</label>
+                                <input type="text" id="cad-resp" list="lista-responsaveis" class="w-full border p-2 rounded focus:outline-blue-500" placeholder="Digite o nome do responsável">
+                                <datalist id="lista-responsaveis">
+                                    ${resps.map(r => `<option value="${r}">`).join('')}
+                                </datalist>
+                            </div>
+                            <button type="submit" id="btn-salvar-cad" class="w-full bg-blue-600 text-white font-bold py-3 rounded mt-4 hover:bg-blue-700 transition">
+                                Salvar e Gerar Paleteira
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            `;
+
+            document.getElementById('form-cadastro').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                
+                const btnSalvar = document.getElementById('btn-salvar-cad');
+                if (btnSalvar.disabled) return; // Impede duplo clique/submissões múltiplas
+
+                const mat = {
+                    id: document.getElementById('cad-id').value,
+                    tipo: 'PAL',
+                    entrada: document.getElementById('cad-data').value,
+                    marca: document.getElementById('cad-marca').value,
+                    modelo: document.getElementById('cad-modelo').value,
+                    serie: document.getElementById('cad-serie').value,
+                    status: document.getElementById('cad-status').value.replace(/[🟢🟡🔴⚫] /g, ''),
+                    setor: document.getElementById('cad-setor').value,
+                    responsavel: document.getElementById('cad-resp').value.trim(),
+                    obs: ''
+                };
+
+                if(mat.status === 'Em uso' && !mat.setor) {
+                    showAlert('Se está Em uso, informe o Setor.', 'Validação');
+                    return;
+                }
+
+                if (mat.serie) {
+                    const serieExiste = DB.getMateriais().some(m =>
+                        m.id !== mat.id &&
+                        String(m.serie || '').trim().toLowerCase() === mat.serie.trim().toLowerCase()
+                    );
+                    if (serieExiste) {
+                        showAlert('Já existe uma paleteira cadastrada com este número de série.', 'Validação');
+                        return;
+                    }
+                }
+
+                // Desabilita o botão enquanto salva
+                btnSalvar.disabled = true;
+                btnSalvar.innerHTML = '<i class="ph ph-spinner animate-spin"></i> Salvando...';
+
+                await DB.salvarMaterial(mat);
+                
+                // Exibe mensagem de sucesso e redireciona
+                showAlert('Paleteira cadastrada com sucesso!', 'Sucesso');
+                window.location.hash = `#ficha/${mat.id}`;
+            });
+        }
+
+        function renderFicha(id) {
+            const mat = DB.getMaterial(id);
+            if(!mat) {
+                mainContent.innerHTML = `<div class="p-6 text-center text-red-600 mt-10">Paleteira não encontrada.</div>`;
+                return;
+            }
+
+            const hist = DB.getMovimentacoes(id);
+            const urlFicha = window.location.origin + window.location.pathname + `#ficha/${id}`;
+
+            mainContent.innerHTML = `
+                <div class="p-4 md:p-6 max-w-4xl mx-auto pb-20 w-full">
+                    <div class="flex items-center justify-between mb-4">
+                        <a href="#paleteiras" class="text-gray-500 hover:text-gray-800 flex items-center gap-2"><i class="ph ph-arrow-left text-xl"></i> <span class="hidden md:inline">Voltar</span></a>
+                        <div class="flex gap-2">
+                            <button onclick="abrirModalEdicao('${id}')" class="bg-blue-100 text-blue-700 px-3 py-1.5 rounded text-sm flex items-center gap-1 hover:bg-blue-200">
+                                <i class="ph ph-pencil-simple"></i> Editar Ficha
+                            </button>
+                            <button onclick="imprimirEtiqueta('${id}', '${mat.setor || 'CD'}', '${urlFicha}')" class="bg-gray-800 text-white px-3 py-1.5 rounded text-sm flex items-center gap-2 hover:bg-gray-700">
+                                <i class="ph ph-printer"></i> Imprimir Etiqueta
+                            </button>
+                            <button onclick="abrirModalExclusao('${id}')" class="bg-red-50 text-red-600 px-3 py-1.5 rounded text-sm flex items-center gap-1 hover:bg-red-100" title="Excluir ou Inativar">
+                                <i class="ph ph-trash"></i> Excluir
+                            </button>
+                        </div>
+                    </div>
+                    <div class="bg-white rounded shadow-sm border border-gray-100 overflow-hidden mb-6">
+                        <div class="bg-slate-800 text-white p-4 flex justify-between items-center">
+                            <div>
+                                <h2 class="text-2xl md:text-3xl font-black tracking-wider">${mat.id}</h2>
+                                <p class="text-sm text-gray-300 uppercase tracking-widest">Paleteira Manual</p>
+                            </div>
+                            <div id="ficha-qrcode" class="bg-white p-1 rounded"></div>
+                        </div>
+                        <div class="p-4 md:p-6">
+                            <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                                <div class="col-span-2 md:col-span-4 border-b pb-4 mb-2">
+                                    <span class="inline-block px-3 py-1 rounded-full text-sm font-bold border ${statusColors[mat.status] || 'bg-gray-100'}">
+                                        ${statusIcon[mat.status] || ''} ${mat.status}
+                                    </span>
+                                </div>
+                                <div>
+                                    <p class="text-xs text-gray-500">Setor Atual</p>
+                                    <p class="font-bold text-gray-800 text-lg">${mat.setor || 'Sem setor'}</p>
+                                </div>
+                                <div>
+                                    <p class="text-xs text-gray-500">Responsável</p>
+                                    <p class="font-bold text-gray-800 text-lg">${mat.responsavel || '-'}</p>
+                                </div>
+                                <div>
+                                    <p class="text-xs text-gray-500">Marca / Modelo</p>
+                                    <p class="font-bold text-gray-700">${mat.marca || '-'} ${mat.modelo ? '/ '+mat.modelo : ''}</p>
+                                </div>
+                                <div>
+                                    <p class="text-xs text-gray-500">Nº Série</p>
+                                    <p class="font-bold text-gray-700">${mat.serie || '-'}</p>
+                                </div>
+                                ${mat.obs ? `
+                                    <div class="col-span-2 md:col-span-4 bg-gray-50 p-3 rounded border text-sm text-gray-600">
+                                        <strong>Observações:</strong> ${mat.obs}
+                                    </div>
+                                ` : ''}
+                            </div>
+                            <button onclick="abrirModalMovimentacao('${id}')" class="w-full bg-blue-600 text-white font-bold py-3 text-lg rounded shadow hover:bg-blue-700 flex justify-center items-center gap-2">
+                                <i class="ph ph-arrows-left-right"></i> Registrar Movimentação
+                            </button>
+                        </div>
+                    </div>
+                    <h3 class="text-lg font-bold text-gray-800 mb-3 flex items-center gap-2"><i class="ph ph-clock-counter-clockwise"></i> Histórico de Movimentações</h3>
+                    <div class="bg-white rounded shadow-sm border border-gray-100 p-4">
+                        ${hist.length === 0 ? '<p class="text-gray-500 text-sm">Nenhum registro.</p>' : `
+                            <div class="relative border-l border-gray-200 ml-3 space-y-6">
+                                ${hist.map(h => `
+                                    <div class="pl-6 relative">
+                                        <div class="absolute w-3 h-3 bg-blue-500 rounded-full -left-1.5 top-1 border-2 border-white"></div>
+                                        <p class="text-xs text-gray-400 font-medium">${h.data ? h.data.split('-').reverse().join('/') : ''}</p>
+                                        <p class="font-bold text-gray-800 text-sm">${h.motivo}</p>
+                                        <div class="text-sm text-gray-600 mt-1">
+                                            <span class="inline-block bg-gray-100 px-1 rounded">${h.origem}</span> ➔ <span class="inline-block bg-gray-100 px-1 rounded font-bold">${h.destino}</span>
+                                        </div>
+                                        ${h.resp_novo && h.resp_novo !== '-' ? `<p class="text-xs text-gray-500 mt-1"><i class="ph ph-user"></i> ${h.resp_novo}</p>` : ''}
+                                    </div>
+                                `).join('')}
+                            </div>
+                        `}
+                    </div>
+                </div>
+
+                <!-- Modal de Movimentação -->
+                <div id="modal-mov" class="fixed inset-0 bg-black bg-opacity-50 hidden justify-center items-end md:items-center z-50">
+                    <div class="bg-white w-full md:w-96 rounded-t-xl md:rounded-xl p-6 transform transition-transform translate-y-full md:translate-y-0" id="modal-content">
+                        <div class="flex justify-between items-center mb-4">
+                            <h3 class="font-bold text-lg text-gray-800">Movimentar ${id}</h3>
+                            <button onclick="fecharModal('modal-mov', 'modal-content')" class="text-gray-500 text-xl"><i class="ph ph-x"></i></button>
+                        </div>
+                        <div class="space-y-4">
+                            <div>
+                                <label class="block text-xs text-gray-500">Novo Setor</label>
+                                <select id="mov-setor" class="w-full border p-2 rounded focus:outline-blue-500">
+                                    <option value="">Sem setor</option>
+                                    ${DB.getSetores().map(s => `<option value="${s}" ${mat.setor===s?'selected':''}>${s}</option>`).join('')}
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-xs text-gray-500">Responsável</label>
+                                <input type="text" id="mov-resp" list="lista-resps-mov" value="${mat.responsavel || ''}" class="w-full border p-2 rounded focus:outline-blue-500">
+                                <datalist id="lista-resps-mov">
+                                    ${DB.getResponsaveis().map(r => `<option value="${r}">`).join('')}
+                                </datalist>
+                            </div>
+                            <div>
+                                <label class="block text-xs text-gray-500">Status</label>
+                                <select id="mov-status" class="w-full border p-2 rounded focus:outline-blue-500">
+                                    <option value="Em uso" ${mat.status==='Em uso'?'selected':''}>Em uso</option>
+                                    <option value="Disponível" ${mat.status==='Disponível'?'selected':''}>Disponível</option>
+                                    <option value="Manutenção" ${mat.status==='Manutenção'?'selected':''}>Manutenção</option>
+                                    <option value="Inativa" ${mat.status==='Inativa'?'selected':''}>Inativa (Baixa)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-xs text-gray-500">Motivo da Movimentação</label>
+                                <select id="mov-motivo" class="w-full border p-2 rounded focus:outline-blue-500">
+                                    <option value="Mudança de Setor">Mudança de Setor</option>
+                                    <option value="Empréstimo">Empréstimo</option>
+                                    <option value="Envio para Manutenção">Envio para Manutenção</option>
+                                    <option value="Retorno de Manutenção">Retorno de Manutenção</option>
+                                    <option value="Baixa do Equipamento">Baixa do Equipamento</option>
+                                </select>
+                            </div>
+                            <button onclick="salvarMovimentacao('${id}')" class="w-full bg-blue-600 text-white font-bold py-2 rounded mt-2 hover:bg-blue-700">Confirmar</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Modal de Edição -->
+                <div id="modal-edit" class="fixed inset-0 bg-black bg-opacity-50 hidden justify-center items-end md:items-center z-50">
+                    <div class="bg-white w-full md:w-96 rounded-t-xl md:rounded-xl p-6 transform transition-transform translate-y-full md:translate-y-0" id="modal-edit-content">
+                        <div class="flex justify-between items-center mb-4">
+                            <h3 class="font-bold text-lg text-gray-800">Editar Equipamento ${id}</h3>
+                            <button onclick="fecharModal('modal-edit', 'modal-edit-content')" class="text-gray-500 text-xl"><i class="ph ph-x"></i></button>
+                        </div>
+                        <div class="space-y-4">
+                            <div>
+                                <label class="block text-xs text-gray-500">Marca</label>
+                                <input type="text" id="edit-marca" value="${mat.marca || ''}" class="w-full border p-2 rounded focus:outline-blue-500">
+                            </div>
+                            <div>
+                                <label class="block text-xs text-gray-500">Modelo</label>
+                                <input type="text" id="edit-modelo" value="${mat.modelo || ''}" class="w-full border p-2 rounded focus:outline-blue-500">
+                            </div>
+                            <div>
+                                <label class="block text-xs text-gray-500">Número de Série</label>
+                                <input type="text" id="edit-serie" value="${mat.serie || ''}" class="w-full border p-2 rounded focus:outline-blue-500">
+                            </div>
+                            <div>
+                                <label class="block text-xs text-gray-500">Observações</label>
+                                <textarea id="edit-obs" class="w-full border p-2 rounded focus:outline-blue-500" rows="2">${mat.obs || ''}</textarea>
+                            </div>
+                            <button onclick="salvarEdicao('${id}')" class="w-full bg-blue-600 text-white font-bold py-2 rounded mt-2 hover:bg-blue-700">Salvar Alterações</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            if (typeof QRCode !== 'undefined') {
+                new QRCode(document.getElementById("ficha-qrcode"), {
+                    text: urlFicha,
+                    width: 64,
+                    height: 64,
+                    colorDark : "#000000",
+                    colorLight : "#ffffff",
+                    correctLevel : QRCode.CorrectLevel.L
+                });
+            }
+        }
+
+        window.abrirModalMovimentacao = function(id) {
+            const modal = document.getElementById('modal-mov');
+            const content = document.getElementById('modal-content');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            setTimeout(() => { content.classList.remove('translate-y-full'); }, 10);
+        }
+
+        window.abrirModalEdicao = function(id) {
+            const modal = document.getElementById('modal-edit');
+            const content = document.getElementById('modal-edit-content');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            setTimeout(() => { content.classList.remove('translate-y-full'); }, 10);
+        }
+
+        window.fecharModal = function(modalId, contentId) {
+            const modal = document.getElementById(modalId);
+            const content = document.getElementById(contentId);
+            content.classList.add('translate-y-full');
+            setTimeout(() => {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }, 300);
+        }
+
+        window.salvarMovimentacao = async function(id) {
+            const novoSetor = document.getElementById('mov-setor').value;
+            const novoResp = document.getElementById('mov-resp').value.trim();
+            const novoStatus = document.getElementById('mov-status').value;
+            const motivo = document.getElementById('mov-motivo').value;
+
+            if(novoStatus === 'Em uso' && !novoSetor) {
+                showAlert("Para status 'Em uso', defina um setor.", "Validação");
+                return;
+            }
+
+            await DB.atualizarMaterial(id, novoSetor, novoResp, novoStatus, motivo);
+            fecharModal('modal-mov', 'modal-content');
+            renderFicha(id);
+        }
+
+        window.salvarEdicao = async function(id) {
+            const dados = {
+                marca: document.getElementById('edit-marca').value,
+                modelo: document.getElementById('edit-modelo').value,
+                serie: document.getElementById('edit-serie').value,
+                obs: document.getElementById('edit-obs').value
+            };
+            if (dados.serie) {
+                const serieExiste = DB.getMateriais().some(m =>
+                    m.id !== id &&
+                    String(m.serie || '').trim().toLowerCase() === dados.serie.trim().toLowerCase()
+                );
+                if (serieExiste) {
+                    showAlert('Já existe outra paleteira cadastrada com este número de série.', 'Validação');
+                    return;
+                }
+            }
+
+            await DB.atualizarDadosCadastrais(id, dados);
+            fecharModal('modal-edit', 'modal-edit-content');
+            renderFicha(id);
+        }
+
+        let idParaExcluir = null;
+
+        window.abrirModalExclusao = function(id) {
+            idParaExcluir = id;
+            document.getElementById('del-id-text').innerText = id;
+            const modal = document.getElementById('modal-delete');
+            const content = document.getElementById('modal-delete-content');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            setTimeout(() => { content.classList.remove('scale-95'); content.classList.add('scale-100'); }, 10);
+        }
+
+        window.fecharModalExclusao = function() {
+            const modal = document.getElementById('modal-delete');
+            const content = document.getElementById('modal-delete-content');
+            content.classList.remove('scale-100');
+            content.classList.add('scale-95');
+            setTimeout(() => {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+                idParaExcluir = null;
+            }, 200);
+        }
+
+        window.inativarPeloModal = async function(event) {
+            if(!idParaExcluir) return;
+            const btn = event.currentTarget;
+            btn.disabled = true;
+            btn.innerHTML = '<i class="ph ph-spinner animate-spin"></i> Inativando...';
+            
+            await DB.atualizarMaterial(idParaExcluir, '', '', 'Inativa', 'Baixa do Equipamento', 'Inativado para correção.');
+            fecharModalExclusao();
+            renderFicha(idParaExcluir);
+            showAlert("Paleteira marcada como Inativa com sucesso.", "Sucesso");
+        }
+
+        window.confirmarExclusaoDefinitiva = async function(event) {
+            if(!idParaExcluir) return;
+            const btn = event.currentTarget;
+            btn.disabled = true;
+            btn.innerHTML = '<i class="ph ph-spinner animate-spin"></i> Limpando Banco...';
+
+            const res = await DB.excluirMaterial(idParaExcluir);
+            fecharModalExclusao();
+            if(res.success) {
+                showAlert("Equipamento e histórico apagados permanentemente.", "Limpeza Concluída");
+                window.location.hash = '#paleteiras';
+            } else {
+                showAlert(res.msg, "Erro");
+            }
+        }
+
+        window.deletarMaterial = async function(id) {
+            abrirModalExclusao(id);
+        }
+
+        window.imprimirEtiqueta = function(id, setor, url) {
+            document.getElementById('print-code').innerText = id;
+            document.getElementById('print-sector').innerText = setor || 'CD - GERAL';
+            const qrContainer = document.getElementById('print-qrcode');
+            qrContainer.innerHTML = '';
+            if (typeof QRCode === 'undefined') {
+                showAlert('A biblioteca de QR Code não foi carregada. Verifique sua conexão com a internet e tente novamente.', 'Erro');
+                return;
+            }
+
+            new QRCode(qrContainer, {
+                text: url,
+                width: 150,
+                height: 150,
+                colorDark : "#000000",
+                colorLight : "#ffffff",
+                correctLevel : QRCode.CorrectLevel.M
+            });
+            setTimeout(() => { window.print(); }, 300);
+        }
+    </script>
+</body>
+</html>
