@@ -8,7 +8,6 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/@phosphor-icons/web"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-    
     <style>
         .menu-item.active {
             background-color: #1e293b;
@@ -55,7 +54,6 @@
 </head>
 <body class="bg-gray-50 text-gray-800 font-sans h-screen flex overflow-hidden">
 
-    <!-- Sidebar (Desktop) -->
     <aside class="w-64 bg-slate-900 text-white flex flex-col no-print hidden md:flex">
         <div class="p-6">
             <h1 class="text-2xl font-bold text-blue-400 flex items-center gap-2">
@@ -64,6 +62,10 @@
             <p class="text-xs text-gray-400 mt-1">Gestão de Materiais CD</p>
             <div id="desktop-firebase-status" class="mt-4 text-xs font-bold bg-slate-800 p-2 rounded flex items-center gap-2">
                 <i class="ph ph-spinner animate-spin"></i> Conectando...
+            </div>
+            <!-- Status de Bloqueio Desktop -->
+            <div id="desktop-lock-status" onclick="toggleLock()" class="mt-2 text-xs font-bold bg-slate-800 p-2 rounded flex items-center gap-2 cursor-pointer hover:bg-slate-700 transition border border-slate-700">
+                <i class="ph ph-lock-key text-yellow-400 text-lg"></i> <span class="text-gray-300">Somente Leitura</span>
             </div>
         </div>
         <nav class="flex-1 px-4 space-y-2">
@@ -76,11 +78,11 @@
         </nav>
     </aside>
 
-    <!-- Header (Mobile) -->
     <header class="md:hidden bg-slate-900 text-white p-4 flex justify-between items-center no-print fixed w-full z-10">
         <h1 class="text-xl font-bold flex items-center gap-2"><i class="ph ph-forklift"></i> SGP</h1>
         <div class="flex gap-4 items-center">
             <span id="mobile-firebase-status" class="text-sm"></span>
+            <span id="mobile-lock-status" onclick="toggleLock()" class="text-xl text-yellow-400 cursor-pointer"><i class="ph ph-lock-key"></i></span>
             <a href="#dashboard"><i class="ph ph-squares-four text-2xl"></i></a>
             <a href="#paleteiras"><i class="ph ph-list-dashes text-2xl"></i></a>
         </div>
@@ -117,6 +119,20 @@
         </div>
     </div>
 
+    <!-- PIN Modal -->
+    <div id="modal-pin" class="fixed inset-0 bg-black bg-opacity-50 hidden justify-center items-center z-50">
+        <div class="bg-white w-80 rounded-xl p-6 shadow-xl text-center transform transition-transform scale-95" id="modal-pin-content">
+            <div class="text-4xl mb-2 text-blue-600 flex justify-center"><i class="ph ph-lock-key"></i></div>
+            <h3 class="font-bold text-lg text-gray-800 mb-2">Acesso Restrito</h3>
+            <p class="text-sm text-gray-600 mb-4">Digite o PIN para liberar alterações.</p>
+            <input type="password" id="input-pin" class="w-full border p-3 rounded mb-4 text-center text-2xl tracking-widest focus:outline-blue-500 font-bold" placeholder="****" maxlength="4" onkeypress="if(event.key === 'Enter') validarPIN()">
+            <div class="flex gap-2">
+                <button onclick="fecharModalPIN()" class="w-1/2 bg-gray-100 text-gray-700 font-bold py-2 rounded hover:bg-gray-200 transition">Cancelar</button>
+                <button onclick="validarPIN()" class="w-1/2 bg-blue-600 text-white font-bold py-2 rounded hover:bg-blue-700 transition">Desbloquear</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Modal de Confirmação de Exclusão Definitiva -->
     <div id="modal-delete" class="fixed inset-0 bg-black bg-opacity-50 hidden justify-center items-center z-50">
         <div class="bg-white w-full max-w-md rounded-xl p-6 shadow-xl text-center transform transition-transform scale-95" id="modal-delete-content">
@@ -131,12 +147,83 @@
         </div>
     </div>
 
-    <!-- Firebase & Core Database Script (REALTIME DATABASE) -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
         import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
         import { getDatabase, ref, update, onValue } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-database.js";
 
+        // ==========================================
+        // CONFIGURAÇÃO DE SEGURANÇA (PIN)
+        // ==========================================
+        window.PIN_SECRETO = "1234"; // Mude esta senha se quiser!
+        window.isUnlocked = sessionStorage.getItem('sgp_unlocked') === 'true';
+
+        window.abrirModalPIN = function() {
+            document.getElementById('input-pin').value = '';
+            const modal = document.getElementById('modal-pin');
+            const content = document.getElementById('modal-pin-content');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            setTimeout(() => { 
+                content.classList.remove('scale-95'); 
+                content.classList.add('scale-100'); 
+                document.getElementById('input-pin').focus();
+            }, 10);
+        }
+
+        window.fecharModalPIN = function() {
+            const modal = document.getElementById('modal-pin');
+            const content = document.getElementById('modal-pin-content');
+            content.classList.remove('scale-100');
+            content.classList.add('scale-95');
+            setTimeout(() => {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }, 200);
+        }
+
+        window.validarPIN = function() {
+            const digitado = document.getElementById('input-pin').value;
+            if(digitado === window.PIN_SECRETO) {
+                window.isUnlocked = true;
+                sessionStorage.setItem('sgp_unlocked', 'true');
+                fecharModalPIN();
+                atualizarIconesCadeado();
+                router(); // Re-renderiza a tela liberando os botões
+            } else {
+                showAlert("PIN incorreto. Acesso negado.", "Erro de Segurança");
+                document.getElementById('input-pin').value = '';
+            }
+        }
+
+        window.toggleLock = function() {
+            if (window.isUnlocked) {
+                window.isUnlocked = false;
+                sessionStorage.removeItem('sgp_unlocked');
+                atualizarIconesCadeado();
+                router();
+                showAlert("Sistema bloqueado. Retornando ao modo de leitura segura.", "Bloqueado");
+            } else {
+                abrirModalPIN();
+            }
+        }
+
+        window.atualizarIconesCadeado = function() {
+            const desktopLock = document.getElementById('desktop-lock-status');
+            const mobileLock = document.getElementById('mobile-lock-status');
+            
+            if (window.isUnlocked) {
+                if(desktopLock) desktopLock.innerHTML = `<i class="ph ph-lock-key-open text-green-400 text-lg"></i> <span class="text-green-400">Edição Liberada</span>`;
+                if(mobileLock) mobileLock.innerHTML = `<i class="ph ph-lock-key-open text-green-400"></i>`;
+            } else {
+                if(desktopLock) desktopLock.innerHTML = `<i class="ph ph-lock-key text-yellow-400 text-lg"></i> <span class="text-gray-300">Somente Leitura</span>`;
+                if(mobileLock) mobileLock.innerHTML = `<i class="ph ph-lock-key text-yellow-400"></i>`;
+            }
+        }
+
+        // ==========================================
+        // FIREBASE E DADOS
+        // ==========================================
         const firebaseConfig = {
             apiKey: "AIzaSyDWTeGwosxzlgMjPC15YxmujqyiLk1GZRI",
             authDomain: "rhsystem-df9b0.firebaseapp.com",
@@ -144,8 +231,7 @@
             projectId: "rhsystem-df9b0",
             storageBucket: "rhsystem-df9b0.firebasestorage.app",
             messagingSenderId: "115470855420",
-            appId: "1:115470855420:web:61e9b955a5aa9810fa3b79",
-            measurementId: "G-Z36GJ6SVX0"
+            appId: "1:115470855420:web:61e9b955a5aa9810fa3b79"
         };
 
         const app = initializeApp(firebaseConfig);
@@ -167,17 +253,12 @@
         };
 
         let isInitialized = false;
-        // Variáveis para controlar o carregamento via QR Code no celular
-        window.isDataLoaded = false; 
-        window.firebaseError = false;
 
         function salvarBackupLocal() {
             try {
                 localStorage.setItem('sgp_backup_materiais', JSON.stringify(window.appData.materiais));
                 localStorage.setItem('sgp_backup_mov', JSON.stringify(window.appData.movimentacoes));
-            } catch(e) {
-                console.warn("Erro ao salvar localStorage:", e);
-            }
+            } catch(e) {}
         }
 
         function carregarBackupLocal() {
@@ -186,9 +267,7 @@
                 const mov = localStorage.getItem('sgp_backup_mov');
                 if(mat) window.appData.materiais = JSON.parse(mat);
                 if(mov) window.appData.movimentacoes = JSON.parse(mov);
-            } catch(e) {
-                console.warn("Erro ao carregar localStorage:", e);
-            }
+            } catch(e) {}
         }
 
         function atualizarStatusNuvem(ok) {
@@ -204,6 +283,7 @@
 
         async function initFirebase() {
             carregarBackupLocal();
+            atualizarIconesCadeado();
 
             if (!isInitialized) {
                 isInitialized = true;
@@ -213,49 +293,31 @@
             try {
                 await signInAnonymously(auth);
 
-                // Listener de Materiais (Realtime Database)
                 const materiaisRef = ref(db, `${basePath}/materiais`);
                 onValue(materiaisRef, (snapshot) => {
                     const data = snapshot.val();
                     const cloudMateriais = data ? Object.values(data) : [];
-                    
                     if(cloudMateriais.length > 0 || window.appData.materiais.length === 0) {
                         window.appData.materiais = cloudMateriais;
                     }
                     salvarBackupLocal();
                     atualizarStatusNuvem(true);
-                    window.firebaseError = false;
-                    window.isDataLoaded = true; // Avisa o sistema que o banco terminou de baixar
-                    router(); // Re-renderiza a tela automaticamente
-                }, (error) => {
-                    console.warn("Aviso RTDB (Materiais):", error);
-                    atualizarStatusNuvem(false);
-                    window.firebaseError = true;
-                    window.isDataLoaded = true; // Destrava a tela de loading mesmo com erro
-                    router();
-                });
+                    router(); 
+                }, (error) => atualizarStatusNuvem(false));
 
-                // Listener de Movimentações
                 const movRef = ref(db, `${basePath}/movimentacoes`);
                 onValue(movRef, (snapshot) => {
                     const data = snapshot.val();
                     const cloudMov = data ? Object.values(data) : [];
-                    
                     if(cloudMov.length > 0 || window.appData.movimentacoes.length === 0) {
                         window.appData.movimentacoes = cloudMov;
                     }
                     salvarBackupLocal();
                     router();
-                }, (error) => {
-                    console.warn("Aviso RTDB (Movimentações):", error);
-                });
+                }, (error) => atualizarStatusNuvem(false));
 
             } catch (err) {
-                console.warn("Erro de Autenticação no Firebase:", err);
                 atualizarStatusNuvem(false);
-                window.firebaseError = true;
-                window.isDataLoaded = true;
-                router();
             }
         }
 
@@ -299,7 +361,6 @@
                     resp_novo: mat.responsavel || '-',
                     motivo: 'Entrada no sistema'
                 };
-                
                 window.appData.movimentacoes.push(movData);
                 salvarBackupLocal();
 
@@ -309,9 +370,7 @@
                     updates[`${basePath}/movimentacoes/${movId}`] = movData;
                     await update(ref(db), updates);
                 } catch (e) {
-                    console.error("Erro gravando no Realtime Database:", e);
                     atualizarStatusNuvem(false);
-                    showAlert("Salvo localmente! Sem conexão com a nuvem no momento.", "Aviso de Nuvem");
                 }
             },
 
@@ -332,10 +391,7 @@
                     updates[`${basePath}/materiais/${id}/serie`] = dados.serie;
                     updates[`${basePath}/materiais/${id}/obs`] = dados.obs;
                     await update(ref(db), updates);
-                } catch (e) {
-                    console.error("Erro atualização cadastral:", e);
-                    atualizarStatusNuvem(false);
-                }
+                } catch (e) {}
             },
 
             atualizarMaterial: async (id, novoSetor, novoResp, novoStatus, motivo, obs = '') => {
@@ -343,7 +399,6 @@
                 const origem = mat ? (mat.setor || 'Sem setor') : 'Sem setor';
                 const respAnt = mat ? (mat.responsavel || '-') : '-';
                 const movId = String(Date.now());
-
                 const movData = {
                     id: movId,
                     material_id: id,
@@ -370,18 +425,13 @@
                     updates[`${basePath}/materiais/${id}/responsavel`] = novoResp;
                     updates[`${basePath}/materiais/${id}/status`] = novoStatus;
                     if(obs) updates[`${basePath}/materiais/${id}/obs`] = obs;
-                    
                     updates[`${basePath}/movimentacoes/${movId}`] = movData;
                     await update(ref(db), updates);
-                } catch (e) {
-                    console.error("Erro movimentação remota:", e);
-                    atualizarStatusNuvem(false);
-                }
+                } catch (e) {}
             },
 
             excluirMaterial: async (id) => {
                 const movs = DB.getMovimentacoes(id);
-                
                 window.appData.materiais = window.appData.materiais.filter(m => m.id !== id);
                 window.appData.movimentacoes = window.appData.movimentacoes.filter(m => m.material_id !== id);
                 salvarBackupLocal();
@@ -395,9 +445,7 @@
                     await update(ref(db), updates);
                     return { success: true };
                 } catch(e) {
-                    console.error("Erro sincronizando exclusão em lote:", e);
-                    atualizarStatusNuvem(false);
-                    return { success: true }; 
+                    return { success: true };
                 }
             },
 
@@ -415,7 +463,6 @@
         initFirebase();
     </script>
 
-    <!-- Router & Application Logic Script -->
     <script>
         const mainContent = document.getElementById('main-content');
         
@@ -443,18 +490,19 @@
             } else if (hash.startsWith('#paleteiras')) {
                 const menuEl = document.querySelector('[href="#paleteiras"]');
                 if(menuEl) menuEl.classList.add('active');
-                
                 const queryParams = new URLSearchParams(hash.split('?')[1]);
-                const statusFiltro = queryParams.get('status') || '';
-                const setorFiltro = queryParams.get('setor') || '';
-                renderPaleteiras(statusFiltro, setorFiltro);
+                renderPaleteiras(queryParams.get('status') || '', queryParams.get('setor') || '');
             } else if (hash.startsWith('#cadastro')) {
+                // Checagem de segurança para acessar o form de cadastro
+                if(!window.isUnlocked) {
+                    abrirModalPIN();
+                    window.location.hash = '#paleteiras'; // Volta se estiver bloqueado
+                    return;
+                }
                 renderCadastro();
             } else if (hash.startsWith('#ficha/')) {
-                // Limpeza inteligente da URL pra evitar que leitores de QR adicionem lixo no ID
-                let rawId = hash.split('/')[1];
-                if (rawId.includes('?')) rawId = rawId.split('?')[0]; 
-                renderFicha(rawId);
+                const id = hash.split('/')[1];
+                renderFicha(id);
             }
         }
 
@@ -482,7 +530,10 @@
 
             mainContent.innerHTML = `
                 <div class="p-6 max-w-6xl mx-auto w-full">
-                    <h2 class="text-2xl font-bold mb-6 text-gray-800">Visão Geral</h2>
+                    <h2 class="text-2xl font-bold mb-6 text-gray-800 flex justify-between items-center">
+                        Visão Geral
+                        ${!window.isUnlocked ? '<span class="text-xs bg-yellow-100 text-yellow-800 px-2 py-1 rounded font-normal"><i class="ph ph-lock-key"></i> Modo Leitura</span>' : ''}
+                    </h2>
                     ${alertasHTML ? `<div class="mb-6">${alertasHTML}</div>` : ''}
                     
                     <p class="text-sm text-gray-500 mb-3"><i class="ph ph-info"></i> Clique em qualquer card abaixo para filtrar os equipamentos instantaneamente.</p>
@@ -528,6 +579,11 @@
         function renderPaleteiras(statusFiltro = '', setorFiltro = '') {
             const plt = DB.getMateriais().filter(m => m.id.startsWith('PLT'));
             
+            // Botão "Nova Paleteira" só aparece se estiver Desbloqueado!
+            const botaoNova = window.isUnlocked 
+                ? `<a href="#cadastro" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded shadow flex items-center gap-2 font-medium transition"><i class="ph ph-plus-circle text-lg"></i> Nova Paleteira</a>`
+                : `<button onclick="abrirModalPIN()" class="bg-gray-200 text-gray-600 px-4 py-2 rounded shadow flex items-center gap-2 font-medium transition hover:bg-gray-300"><i class="ph ph-lock-key"></i> Desbloquear para Adicionar</button>`;
+
             mainContent.innerHTML = `
                 <div class="p-6 max-w-6xl mx-auto h-full flex flex-col w-full">
                     <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
@@ -539,9 +595,7 @@
                                 </a>
                             ` : ''}
                         </div>
-                        <a href="#cadastro" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded shadow flex items-center gap-2 font-medium transition">
-                            <i class="ph ph-plus-circle text-lg"></i> Nova Paleteira
-                        </a>
+                        ${botaoNova}
                     </div>
                     <div class="bg-white rounded shadow-sm border border-gray-100 flex-1 flex flex-col overflow-hidden">
                         <div class="p-4 border-b border-gray-100 flex flex-col md:flex-row gap-4">
@@ -563,12 +617,12 @@
                                         <th class="p-4">Setor</th>
                                         <th class="p-4">Responsável</th>
                                         <th class="p-4">Status</th>
-                                        <th class="p-4 text-center">Ações</th>
+                                        <th class="p-4 text-center">Ficha</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     ${plt.length === 0 ? `
-                                        <tr><td colspan="6" class="p-6 text-center text-gray-500">Nenhuma paleteira cadastrada. Clique em "+ Nova Paleteira".</td></tr>
+                                        <tr><td colspan="6" class="p-6 text-center text-gray-500">Nenhuma paleteira encontrada no momento.</td></tr>
                                     ` : plt.map(m => `
                                         <tr class="border-b hover:bg-gray-50 transition material-row" data-setor="${m.setor || ''}">
                                             <td class="p-4 font-bold text-gray-800">${m.id}</td>
@@ -595,9 +649,7 @@
             `;
 
             if(statusFiltro || setorFiltro) {
-                if(setorFiltro) {
-                    document.getElementById('busca').value = setorFiltro;
-                }
+                if(setorFiltro) document.getElementById('busca').value = setorFiltro;
                 filtrarTabela();
             }
         }
@@ -689,7 +741,6 @@
             document.getElementById('form-cadastro').addEventListener('submit', async (e) => {
                 e.preventDefault();
                 const btnSalvar = document.getElementById('btn-salvar-cad');
-                
                 if (btnSalvar.disabled) return;
 
                 const mat = {
@@ -732,38 +783,13 @@
 
         function renderFicha(id) {
             const mat = DB.getMaterial(id);
-            
-            // Tratamento contra "Corrida Otimista" - Aguarda o Firebase carregar pelo celular
             if(!mat) {
-                if (!window.isDataLoaded) {
-                    mainContent.innerHTML = `
-                        <div class="flex flex-col justify-center items-center h-full pt-10">
-                            <i class="ph ph-spinner animate-spin text-5xl text-blue-600 mb-4"></i>
-                            <p class="text-gray-600 font-medium text-lg">Sincronizando com a nuvem...</p>
-                            <p class="text-sm text-gray-400 mt-2">Buscando a ficha <strong>${id}</strong>.</p>
-                        </div>
-                    `;
-                    return;
-                }
-
-                if (window.firebaseError && window.appData.materiais.length === 0) {
-                     mainContent.innerHTML = `
-                        <div class="p-6 max-w-lg mx-auto text-center mt-10 bg-white rounded shadow border border-red-200">
-                            <div class="text-5xl text-red-500 mb-4 flex justify-center"><i class="ph ph-wifi-x"></i></div>
-                            <h3 class="text-xl font-bold text-gray-800 mb-2">Falha na Conexão</h3>
-                            <p class="text-sm text-gray-600 mb-4">Não foi possível conectar ao banco de dados. Verifique se sua internet está funcionando ou se o projeto Firebase permite acesso.</p>
-                            <button onclick="window.location.reload()" class="bg-blue-600 text-white px-4 py-2 rounded font-bold hover:bg-blue-700">Tentar Novamente</button>
-                        </div>
-                    `;
-                    return;
-                }
-
                 mainContent.innerHTML = `
-                    <div class="p-6 max-w-lg mx-auto text-center mt-10 bg-white rounded shadow border border-yellow-200">
-                        <div class="text-5xl text-yellow-500 mb-4 flex justify-center"><i class="ph ph-warning-circle"></i></div>
-                        <h3 class="text-xl font-bold text-gray-800 mb-2">Equipamento não encontrado</h3>
-                        <p class="text-sm text-gray-600 mb-4">A paleteira <strong>${id}</strong> não existe no banco de dados ou foi excluída.</p>
-                        <a href="#paleteiras" class="inline-block bg-gray-800 text-white px-4 py-2 rounded font-bold hover:bg-gray-900">Ir para a Lista de Paleteiras</a>
+                    <div class="p-6 max-w-lg mx-auto text-center mt-20 bg-white rounded shadow border">
+                        <div class="text-4xl text-yellow-500 mb-2"><i class="ph ph-spinner animate-spin"></i></div>
+                        <h3 class="text-xl font-bold text-gray-800 mb-2">Buscando ${id}...</h3>
+                        <p class="text-sm text-gray-600 mb-4">A ficha ainda está sincronizando com a nuvem ou o registro foi alterado. Aguarde alguns segundos.</p>
+                        <button onclick="router()" class="bg-blue-600 text-white px-4 py-2 rounded font-bold hover:bg-blue-700">Forçar Atualização</button>
                     </div>
                 `;
                 return;
@@ -773,29 +799,59 @@
             const cleanBaseUrl = window.location.href.split('#')[0];
             const urlFicha = cleanBaseUrl + `#ficha/${id}`;
 
+            // Controle de Botões de Ação baseados no PIN
+            let botoesAcaoTopo = `
+                <button onclick="imprimirEtiqueta('${id}', '${mat.setor || 'CD'}', '${urlFicha}')" class="bg-gray-800 text-white px-3 py-1.5 rounded text-sm flex items-center gap-2 hover:bg-gray-700">
+                    <i class="ph ph-printer"></i> Imprimir Etiqueta
+                </button>
+            `;
+            let botaoMovimentar = '';
+
+            if(window.isUnlocked) {
+                botoesAcaoTopo = `
+                    <button onclick="abrirModalEdicao('${id}')" class="bg-blue-100 text-blue-700 px-3 py-1.5 rounded text-sm flex items-center gap-1 hover:bg-blue-200">
+                        <i class="ph ph-pencil-simple"></i> Editar
+                    </button>
+                    ${botoesAcaoTopo}
+                    <button onclick="abrirModalExclusao('${id}')" class="bg-red-50 text-red-600 px-3 py-1.5 rounded text-sm flex items-center gap-1 hover:bg-red-100" title="Excluir ou Inativar">
+                        <i class="ph ph-trash"></i> Excluir
+                    </button>
+                `;
+                botaoMovimentar = `
+                    <button onclick="abrirModalMovimentacao('${id}')" class="w-full bg-blue-600 text-white font-bold py-3 text-lg rounded shadow hover:bg-blue-700 flex justify-center items-center gap-2 transition">
+                        <i class="ph ph-arrows-left-right"></i> Registrar Movimentação
+                    </button>
+                `;
+            } else {
+                botoesAcaoTopo = `
+                    <button onclick="abrirModalPIN()" class="bg-yellow-100 text-yellow-800 px-3 py-1.5 rounded text-sm flex items-center gap-1 hover:bg-yellow-200 border border-yellow-300">
+                        <i class="ph ph-lock-key"></i> Desbloquear Edição
+                    </button>
+                    ${botoesAcaoTopo}
+                `;
+                botaoMovimentar = `
+                    <button onclick="abrirModalPIN()" class="w-full bg-gray-200 text-gray-600 font-bold py-3 text-lg rounded shadow flex justify-center items-center gap-2 hover:bg-gray-300 transition">
+                        <i class="ph ph-lock-key"></i> Desbloquear para Movimentar
+                    </button>
+                `;
+            }
+
             mainContent.innerHTML = `
                 <div class="p-4 md:p-6 max-w-4xl mx-auto pb-20 w-full">
                     <div class="flex items-center justify-between mb-4">
                         <a href="#paleteiras" class="text-gray-500 hover:text-gray-800 flex items-center gap-2"><i class="ph ph-arrow-left text-xl"></i> <span class="hidden md:inline">Voltar</span></a>
-                        <div class="flex gap-2">
-                            <button onclick="abrirModalEdicao('${id}')" class="bg-blue-100 text-blue-700 px-3 py-1.5 rounded text-sm flex items-center gap-1 hover:bg-blue-200">
-                                <i class="ph ph-pencil-simple"></i> Editar Ficha
-                            </button>
-                            <button onclick="imprimirEtiqueta('${id}', '${mat.setor || 'CD'}', '${urlFicha}')" class="bg-gray-800 text-white px-3 py-1.5 rounded text-sm flex items-center gap-2 hover:bg-gray-700">
-                                <i class="ph ph-printer"></i> Imprimir Etiqueta
-                            </button>
-                            <button onclick="abrirModalExclusao('${id}')" class="bg-red-50 text-red-600 px-3 py-1.5 rounded text-sm flex items-center gap-1 hover:bg-red-100" title="Excluir ou Inativar">
-                                <i class="ph ph-trash"></i> Excluir
-                            </button>
+                        <div class="flex gap-2 flex-wrap justify-end">
+                            ${botoesAcaoTopo}
                         </div>
                     </div>
                     <div class="bg-white rounded shadow-sm border border-gray-100 overflow-hidden mb-6">
-                        <div class="bg-slate-800 text-white p-4 flex justify-between items-center">
+                        <div class="bg-slate-800 text-white p-4 flex justify-between items-center relative">
+                            ${!window.isUnlocked ? '<div class="absolute top-2 right-2 text-yellow-500 text-xs flex items-center gap-1"><i class="ph ph-eye"></i> Modo Leitura</div>' : ''}
                             <div>
                                 <h2 class="text-2xl md:text-3xl font-black tracking-wider">${mat.id}</h2>
                                 <p class="text-sm text-gray-300 uppercase tracking-widest">Paleteira Manual</p>
                             </div>
-                            <div id="ficha-qrcode" class="bg-white p-1 rounded"></div>
+                            <div id="ficha-qrcode" class="bg-white p-1 rounded mt-2 md:mt-0"></div>
                         </div>
                         <div class="p-4 md:p-6">
                             <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
@@ -826,9 +882,7 @@
                                     </div>
                                 ` : ''}
                             </div>
-                            <button onclick="abrirModalMovimentacao('${id}')" class="w-full bg-blue-600 text-white font-bold py-3 text-lg rounded shadow hover:bg-blue-700 flex justify-center items-center gap-2">
-                                <i class="ph ph-arrows-left-right"></i> Registrar Movimentação
-                            </button>
+                            ${botaoMovimentar}
                         </div>
                     </div>
                     <h3 class="text-lg font-bold text-gray-800 mb-3 flex items-center gap-2"><i class="ph ph-clock-counter-clockwise"></i> Histórico de Movimentações</h3>
@@ -851,7 +905,7 @@
                     </div>
                 </div>
 
-                <!-- Modal de Movimentação -->
+                <!-- Modais de Movimentação e Edição (Permanecem inalterados, mas só são abertos se PIN validado) -->
                 <div id="modal-mov" class="fixed inset-0 bg-black bg-opacity-50 hidden justify-center items-end md:items-center z-50">
                     <div class="bg-white w-full md:w-96 rounded-t-xl md:rounded-xl p-6 transform transition-transform translate-y-full md:translate-y-0" id="modal-content">
                         <div class="flex justify-between items-center mb-4">
@@ -897,7 +951,6 @@
                     </div>
                 </div>
 
-                <!-- Modal de Edição -->
                 <div id="modal-edit" class="fixed inset-0 bg-black bg-opacity-50 hidden justify-center items-end md:items-center z-50">
                     <div class="bg-white w-full md:w-96 rounded-t-xl md:rounded-xl p-6 transform transition-transform translate-y-full md:translate-y-0" id="modal-edit-content">
                         <div class="flex justify-between items-center mb-4">
@@ -940,6 +993,7 @@
         }
 
         window.abrirModalMovimentacao = function(id) {
+            if(!window.isUnlocked) return;
             const modal = document.getElementById('modal-mov');
             const content = document.getElementById('modal-content');
             modal.classList.remove('hidden');
@@ -948,6 +1002,7 @@
         }
 
         window.abrirModalEdicao = function(id) {
+            if(!window.isUnlocked) return;
             const modal = document.getElementById('modal-edit');
             const content = document.getElementById('modal-edit-content');
             modal.classList.remove('hidden');
@@ -1007,6 +1062,7 @@
         let idParaExcluir = null;
 
         window.abrirModalExclusao = function(id) {
+            if(!window.isUnlocked) return;
             idParaExcluir = id;
             document.getElementById('del-id-text').innerText = id;
             const modal = document.getElementById('modal-delete');
@@ -1052,7 +1108,7 @@
                 showAlert("Equipamento e histórico apagados permanentemente.", "Limpeza Concluída");
                 window.location.hash = '#paleteiras';
             } else {
-                showAlert("Houve um problema. Verifique sua conexão.", "Erro");
+                showAlert("Ocorreu um erro ao excluir.", "Erro");
             }
         }
 
@@ -1061,10 +1117,7 @@
             document.getElementById('print-sector').innerText = setor || 'CD - GERAL';
             const qrContainer = document.getElementById('print-qrcode');
             qrContainer.innerHTML = '';
-            if (typeof QRCode === 'undefined') {
-                showAlert('A biblioteca de QR Code não foi carregada. Verifique sua conexão com a internet e tente novamente.', 'Erro');
-                return;
-            }
+            if (typeof QRCode === 'undefined') return;
 
             new QRCode(qrContainer, {
                 text: url,
